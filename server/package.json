@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node src/index.js",
-    "dev": "nodemon src/index.js"
+    "dev": "nodemon src/index.js",
+    "build": "echo 'Backend does not require build step. Use npm start or npm run dev to run the server.'"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

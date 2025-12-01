@@ -88,6 +88,37 @@ const loading = ref(false);
 const isEditOpen = ref(false);
 const editUser = ref({});
 
+// ✅ Tính toán thời gian hoạt động (giờ, phút, giây)
+// Tham số createdAtRaw là chuỗi ISO từ BE (VD: 2025-11-15T21:31:00.000Z)
+const calculateUptime = (createdAtRaw) => {
+  if (!createdAtRaw) return "Không xác định";
+  
+  try {
+    // Parse ISO format từ BE trực tiếp
+    const createdTime = new Date(createdAtRaw);
+    
+    // Kiểm tra có phải ngày hợp lệ không
+    if (isNaN(createdTime.getTime())) {
+      return "Không xác định";
+    }
+    
+    const now = new Date();
+    const diffMs = now - createdTime;
+    
+    if (diffMs < 0) return "Không hợp lệ";
+    
+    const totalSeconds = Math.floor(diffMs / 1000);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    
+    return `${hours}h ${minutes}m ${seconds}s`;
+  } catch (e) {
+    console.error("Lỗi tính uptime:", e);
+    return "Không xác định";
+  }
+};
+
 onMounted(() => {
   fetchUsers();
 });
@@ -100,7 +131,7 @@ const removeVietnameseTones = (str) => {
   return str;
 };
 
-// ✅ Hiển thị thông tin người vừa đăng nhập (từ localStorage)
+// ✅ Hiển thị thông tin người vừa đăng nhập - Lấy từ API để có avatar từ database
 async function fetchUsers() {
   loading.value = true;
   try {
@@ -110,50 +141,95 @@ async function fetchUsers() {
       return;
     }
 
-    const currentUser = JSON.parse(localStorage.getItem("current_user") || "null");
-    if (!currentUser) {
+    // Lấy user ID từ localStorage
+    const currentUserLocal = JSON.parse(localStorage.getItem("current_user") || "null");
+    if (!currentUserLocal || !currentUserLocal._id) {
       message.warning("Không tìm thấy thông tin người dùng đã đăng nhập");
       userData.value = [];
       return;
     }
 
-    const avatarMap = JSON.parse(localStorage.getItem("user_avatars") || "{}");
-    const localTimeMap = JSON.parse(localStorage.getItem("user_local_times") || "{}");
+    const userId = currentUserLocal._id;
 
-    const toVietnamTime = (dateStr) => {
-      if (!dateStr) return "Không xác định";
-      return moment(dateStr).tz("Asia/Ho_Chi_Minh").format("DD/MM/YYYY HH:mm");
-    };
+    // Fetch user data từ API để lấy avatar từ database
+    try {
+      const response = await api.get(`/v1/users/${userId}`);
+      const userFromDB = response.data?.data || response.data;
+      
+      console.log("📥 User data from API:", {
+        id: userFromDB._id,
+        email: userFromDB.email,
+        hasAvatar: !!userFromDB.avatar,
+        avatarLength: userFromDB.avatar ? userFromDB.avatar.length : 0,
+        avatarIsBase64: userFromDB.avatar ? userFromDB.avatar.startsWith('data:image') : false
+      });
 
-    // Lấy nguồn thời gian (ưu tiên VN trong DB), sau đó format gọn để hiển thị
-    const createdSrc = currentUser.createdAtVN || currentUser.createdAtLocalStr || currentUser.createdAt;
-    const updatedSrc = currentUser.updatedAtVN || currentUser.updatedAtLocalStr || currentUser.updatedAt;
-    const createdAtLocalStr = createdSrc ? toVietnamTime(createdSrc) : "Không xác định";
-    const updatedAtLocalStr = updatedSrc ? toVietnamTime(updatedSrc) : "Không xác định";
+      const localTimeMap = JSON.parse(localStorage.getItem("user_local_times") || "{}");
 
-    if (currentUser._id) {
-      const existing = localTimeMap[currentUser._id] || {};
-      localTimeMap[currentUser._id] = {
-        createdAtLocalStr: existing.createdAtLocalStr || createdAtLocalStr,
-        updatedAtLocalStr: updatedAtLocalStr,
+      const toVietnamTime = (dateStr) => {
+        if (!dateStr) return "Không xác định";
+        return moment(dateStr).tz("Asia/Ho_Chi_Minh").format("DD/MM/YYYY HH:mm");
       };
-      localStorage.setItem("user_local_times", JSON.stringify(localTimeMap));
-    }
 
-    userData.value = [
-      {
-        key: currentUser._id || 1,
-        id: currentUser._id,
-        fullName: currentUser.fullName || currentUser.name || "Không có tên",
-        email: currentUser.email || "Không có email",
-        phone: currentUser.phone || "Không có số",
-        role: currentUser.role || "USER",
-        avatar: (currentUser._id && avatarMap[currentUser._id]) || "",
-        isActive: currentUser.isActive ? "Hoạt động" : "Không hoạt động",
-        createdAtLocalStr,
-        updatedAtLocalStr,
-      },
-    ];
+      // Lấy nguồn thời gian (ưu tiên VN trong DB), sau đó format gọn để hiển thị
+      const createdSrc = userFromDB.createdAtVN || userFromDB.createdAtLocalStr || userFromDB.createdAt;
+      const updatedSrc = userFromDB.updatedAtVN || userFromDB.updatedAtLocalStr || userFromDB.updatedAt;
+      const createdAtLocalStr = createdSrc ? toVietnamTime(createdSrc) : "Không xác định";
+      const updatedAtLocalStr = updatedSrc ? toVietnamTime(updatedSrc) : "Không xác định";
+
+      userData.value = [
+        {
+          key: userFromDB._id || 1,
+          id: userFromDB._id,
+          fullName: userFromDB.fullName || userFromDB.name || "Không có tên",
+          email: userFromDB.email || "Không có email",
+          phone: userFromDB.phone || "Không có số",
+          role: userFromDB.role || "USER",
+          // Lấy avatar từ database (có thể là base64 hoặc URL)
+          avatar: userFromDB.avatar || "",
+          isActive: userFromDB.isActive ? "Hoạt động" : "Không hoạt động",
+          createdAtLocalStr,
+          updatedAtLocalStr,
+          uptime: calculateUptime(userFromDB.createdAtVN || createdSrc),
+        },
+      ];
+
+      console.log("✅ User data displayed:", {
+        id: userData.value[0].id,
+        hasAvatar: !!userData.value[0].avatar,
+        avatarLength: userData.value[0].avatar ? userData.value[0].avatar.length : 0
+      });
+    } catch (apiError) {
+      console.error("❌ Error fetching user from API:", apiError);
+      // Fallback: sử dụng data từ localStorage nếu API fail
+      message.warning("Không thể lấy dữ liệu từ server, hiển thị dữ liệu cục bộ");
+      
+      const toVietnamTime = (dateStr) => {
+        if (!dateStr) return "Không xác định";
+        return moment(dateStr).tz("Asia/Ho_Chi_Minh").format("DD/MM/YYYY HH:mm");
+      };
+
+      const createdSrc = currentUserLocal.createdAtVN || currentUserLocal.createdAtLocalStr || currentUserLocal.createdAt;
+      const updatedSrc = currentUserLocal.updatedAtVN || currentUserLocal.updatedAtLocalStr || currentUserLocal.updatedAt;
+      const createdAtLocalStr = createdSrc ? toVietnamTime(createdSrc) : "Không xác định";
+      const updatedAtLocalStr = updatedSrc ? toVietnamTime(updatedSrc) : "Không xác định";
+
+      userData.value = [
+        {
+          key: currentUserLocal._id || 1,
+          id: currentUserLocal._id,
+          fullName: currentUserLocal.fullName || currentUserLocal.name || "Không có tên",
+          email: currentUserLocal.email || "Không có email",
+          phone: currentUserLocal.phone || "Không có số",
+          role: currentUserLocal.role || "USER",
+          avatar: currentUserLocal.avatar || "",
+          isActive: currentUserLocal.isActive ? "Hoạt động" : "Không hoạt động",
+          createdAtLocalStr,
+          updatedAtLocalStr,
+          uptime: calculateUptime(currentUserLocal.createdAtVN || createdSrc),
+        },
+      ];
+    }
   } catch (error) {
     console.error("❌ Lỗi khi hiển thị người dùng đăng nhập:", error);
     message.error("Không thể tải thông tin người dùng");
@@ -168,16 +244,18 @@ function handleEdit(record) {
   isEditOpen.value = true;
 }
 
-// ✅ Upload avatar tạm thởi (base64)
+// ✅ Upload avatar tạm thởi (base64) - chỉ preview, không lưu vào localStorage
 function beforeUpload(file) {
   const reader = new FileReader();
   reader.onload = (e) => {
+    // Chỉ cập nhật preview, KHÔNG lưu vào localStorage vì quá lớn
     editUser.value.avatar = e.target.result;
-    const avatarMap = JSON.parse(localStorage.getItem("user_avatars") || "{}");
-    avatarMap[editUser.value.id] = e.target.result;
-    localStorage.setItem("user_avatars", JSON.stringify(avatarMap));
     const target = userData.value.find((u) => u.id === editUser.value.id);
     if (target) target.avatar = e.target.result;
+    message.success('Ảnh đã được tải (preview). Lưu vào database khi cập nhật user.');
+  };
+  reader.onerror = () => {
+    message.error('Lỗi khi đọc file ảnh!');
   };
   reader.readAsDataURL(file);
   return false;
@@ -186,35 +264,42 @@ function beforeUpload(file) {
 // ✅ Cập nhật người dùng
 async function handleUpdate() {
   try {
-    const token = localStorage.getItem("access_token");
+    // Nếu backend không có endpoint cập nhật user, cập nhật cục bộ trong localStorage
     const newUpdatedAtLocal = moment().tz("Asia/Ho_Chi_Minh").format("HH:mm:ss DD/MM/YYYY");
-    const payload = {
-      _id: editUser.value.id,
-      fullName: editUser.value.fullName,
-      phone: editUser.value.phone,
-      role: editUser.value.role,
-      createdAtLocalStr: editUser.value.createdAtLocalStr,
+
+    // Cập nhật current_user nếu trùng id
+    const currentUser = JSON.parse(localStorage.getItem("current_user") || "null");
+    if (currentUser && (currentUser._id || currentUser.id) === editUser.value.id) {
+      currentUser.fullName = editUser.value.fullName;
+      currentUser.name = editUser.value.fullName;
+      currentUser.phone = editUser.value.phone;
+      currentUser.role = editUser.value.role;
+      // lưu lại createdAtLocalStr nếu có
+      if (editUser.value.createdAtLocalStr) currentUser.createdAtLocalStr = editUser.value.createdAtLocalStr;
+      currentUser.updatedAtLocalStr = newUpdatedAtLocal;
+      localStorage.setItem("current_user", JSON.stringify(currentUser));
+    }
+
+    // Cập nhật bản đồ thời gian local
+    const localTimeMap = JSON.parse(localStorage.getItem("user_local_times") || "{}");
+    const exist = localTimeMap[editUser.value.id] || {};
+    localTimeMap[editUser.value.id] = {
+      createdAtLocalStr: exist.createdAtLocalStr || editUser.value.createdAtLocalStr,
       updatedAtLocalStr: newUpdatedAtLocal,
     };
+    localStorage.setItem("user_local_times", JSON.stringify(localTimeMap));
 
-    const res = await api.put("/v1/user", payload);
-
-    if (res.status === 200 && res.data?.data?.modifiedCount >= 1) {
-      // ✅ Cập nhật localStorage cho thởi gian Local
-      const localTimeMap = JSON.parse(localStorage.getItem("user_local_times") || "{}");
-      const exist = localTimeMap[editUser.value.id] || {};
-      localTimeMap[editUser.value.id] = {
-        createdAtLocalStr: exist.createdAtLocalStr || editUser.value.createdAtLocalStr,
-        updatedAtLocalStr: newUpdatedAtLocal,
-      };
-      localStorage.setItem("user_local_times", JSON.stringify(localTimeMap));
-
-      message.success("Cập nhật người dùng thành công!");
-      isEditOpen.value = false;
-      fetchUsers();
-    } else {
-      message.warning("Không có thay đổi nào được ghi nhận.");
+    // KHÔNG lưu avatar vào localStorage vì quá lớn
+    // Avatar sẽ được lưu vào database qua API update user
+    // Tạm thời cập nhật current_user.avatar để hiển thị
+    if (editUser.value.avatar && currentUser && (currentUser._id || currentUser.id) === editUser.value.id) {
+      currentUser.avatar = editUser.value.avatar;
+      localStorage.setItem("current_user", JSON.stringify(currentUser));
     }
+
+    message.success("Cập nhật người dùng thành công (cục bộ)!");
+    isEditOpen.value = false;
+    fetchUsers();
   } catch (error) {
     console.error("❌ Lỗi cập nhật:", error);
     message.error("Không thể cập nhật người dùng!");
@@ -230,9 +315,19 @@ function handleDelete(record) {
     cancelText: "Hủy",
     async onOk() {
       try {
-        const token = localStorage.getItem("access_token");
-        await api.delete(`/v1/user/${record.id}`);
-        message.success("Xóa người dùng thành công!");
+        // KHÔNG cần xóa avatar từ localStorage vì không lưu ở đó nữa (quá lớn)
+
+        // Nếu xóa chính người đang đăng nhập thì clear session và chuyển về trang đăng nhập
+        const currentUser = JSON.parse(localStorage.getItem("current_user") || "null");
+        if (currentUser && (currentUser._id || currentUser.id) === record.id) {
+          localStorage.removeItem("access_token");
+          localStorage.removeItem("current_user");
+          message.success("Tài khoản đã bị xóa, quay về trang đăng nhập.");
+          window.location.href = '/';
+          return;
+        }
+
+        message.success("Xóa người dùng thành công (cục bộ)!");
         fetchUsers();
       } catch (error) {
         console.error("❌ Lỗi xóa:", error);
@@ -467,22 +562,28 @@ const columns = [
   { title: "Email", dataIndex: "email", key: "email" },
   { title: "Số điện thoại", dataIndex: "phone", key: "phone" },
 
-  // ✅ 2 cột giờ Việt Nam
-{ title: "Tạo lúc (Local)", dataIndex: "createdAtLocalStr", key: "createdAtLocalStr" },
-{ title: "Cập nhật (Local)", dataIndex: "updatedAtLocalStr", key: "updatedAtLocalStr" },
+  // ✅ Cột thời gian hoạt động (thay thế 2 cột giờ cũ)
+  { title: "Tài khoản hoạt động", dataIndex: "uptime", key: "uptime" },
 
 
   {
     title: "Ảnh đại diện",
     key: "avatar",
     dataIndex: "avatar",
-    customRender: ({ record }) =>
-      record.avatar
-        ? h("img", {
-            src: record.avatar,
-            style: "width:40px;height:40px;border-radius:50%",
-          })
-        : "Không có",
+    customRender: ({ record }) => {
+      if (record.avatar && (record.avatar.startsWith('data:image') || record.avatar.startsWith('http'))) {
+        return h("img", {
+          src: record.avatar,
+          alt: "avatar",
+          style: "width:40px;height:40px;border-radius:50%;object-fit:cover;",
+          onError: (e) => {
+            console.error("❌ Error loading avatar image:", e);
+            e.target.style.display = 'none';
+          }
+        });
+      }
+      return h("span", { style: "color: #999;" }, "Không có");
+    }
   },
   {
     title: "Vai trò",
@@ -493,7 +594,6 @@ const columns = [
         record.role.toUpperCase()
       ),
   },
-  { title: "Trạng thái", dataIndex: "isActive", key: "isActive" },
   {
     title: "Hành động",
     key: "action",

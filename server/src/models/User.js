@@ -28,16 +28,28 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true
     },
+    avatar: {
+      type: String,
+      default: 'https://ui-avatars.com/api/?name=User&background=random&size=200&bold=true' // Ảnh mặc định với tên
+    },
+    avatarInfo: {
+      fileName: { type: String, default: null },
+      fileSize: { type: Number, default: null },
+      fileSizeFormatted: { type: String, default: null },
+      fileType: { type: String, default: null },
+      uploadDate: { type: String, default: null },
+      extension: { type: String, default: null }
+    },
     createdAtVN: {
       type: String,
       default: function () {
-        return dayjs().tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DDTHH:mm:ss.SSSZ');
+        return dayjs().utc().tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DD HH:mm:ss');
       }
     },
     updatedAtVN: {
       type: String,
       default: function () {
-        return dayjs().tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DDTHH:mm:ss.SSSZ');
+        return dayjs().utc().tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DD HH:mm:ss');
       }
     }
   },
@@ -45,14 +57,14 @@ const userSchema = new mongoose.Schema(
 
 
 userSchema.pre('save', function (next) {
-  const nowVN = dayjs().tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DDTHH:mm:ss.SSSZ');
+  const nowVN = dayjs().utc().tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DD HH:mm:ss');
   if (!this.createdAtVN) this.createdAtVN = nowVN;
   this.updatedAtVN = nowVN;
   next();
 });
 
 userSchema.pre('findOneAndUpdate', function (next) {
-  const nowVN = dayjs().tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DDTHH:mm:ss.SSSZ');
+  const nowVN = dayjs().utc().tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DD HH:mm:ss');
   this.set({ updatedAtVN: nowVN });
   next();
 });
